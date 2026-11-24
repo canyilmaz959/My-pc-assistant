@@ -34,6 +34,32 @@ invalid when recognition is requested, Comp reports a model setup error; normal
 startup does not load or download the model. The configured microphone sample
 rate is passed to Vosk; the default is 16 kHz, mono, signed 16-bit PCM.
 
+## Offline English speech recognition (manual model setup)
+
+Comp also supports the official Vosk [`vosk-model-small-en-us-0.15` English
+model](https://alphacephei.com/vosk/models). Download and extract it manually;
+Comp does not download models. The default English model directory is:
+
+`%APPDATA%\CompAssistant\models\vosk-model-small-en-us-0.15`
+
+Set `stt_language` to `en-US` in `%APPDATA%\CompAssistant\settings.json` to
+select English, and optionally set `vosk_english_model_directory` to the
+extracted model folder. Turkish remains the default STT locale and continues to
+use `vosk_model_directory`. English is reported available only after its model
+loads and a Vosk recognizer initializes successfully. Selecting English with a
+missing or invalid model reports an error; it never falls back to Turkish.
+
+To validate a model with the real microphone and display partial/final results,
+run the diagnostic from the repository root:
+
+`python -m comp_assistant.stt_diagnostic --locale en-US`
+
+Use `--locale tr-TR` for Turkish. The diagnostic uses the configured model
+directory and the existing shared microphone queue; press Enter for each
+listening interval and Ctrl+C to exit. It prints initialization and elapsed
+recognition timings. Recognized text is displayed only and is not dispatched
+to a command handler.
+
 ## Offline speech output (Windows OneCore)
 
 Comp uses the native `Windows.Media.SpeechSynthesis` API through PyWinRT and

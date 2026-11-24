@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .languages import validate_locale
+
 
 DEFAULT_WAIT_SECONDS = 8
 MIN_WAIT_SECONDS = 1
@@ -17,9 +19,12 @@ DEFAULT_BLOCK_SIZE = 1_024
 DEFAULT_DTYPE = "int16"
 SUPPORTED_AUDIO_DTYPES = {"int16", "int32", "float32"}
 DEFAULT_VOSK_MODEL_NAME = "vosk-model-small-tr-0.3"
+DEFAULT_ENGLISH_VOSK_MODEL_NAME = "vosk-model-small-en-us-0.15"
 DEFAULT_TTS_ENABLED = True
 DEFAULT_TTS_RATE = 180
 DEFAULT_TTS_VOLUME = 1.0
+DEFAULT_LANGUAGE = "tr-TR"
+DEFAULT_TTS_LANGUAGE = "en-US"
 
 
 def settings_path() -> Path:
@@ -30,6 +35,10 @@ def settings_path() -> Path:
 
 def default_vosk_model_directory() -> str:
     return str(settings_path().parent / "models" / DEFAULT_VOSK_MODEL_NAME)
+
+
+def default_english_vosk_model_directory() -> str:
+    return str(settings_path().parent / "models" / DEFAULT_ENGLISH_VOSK_MODEL_NAME)
 
 
 def validate_site(value: str) -> str:
@@ -50,6 +59,12 @@ class Settings:
     input_device: int | str | None = None
     dtype: str = DEFAULT_DTYPE
     vosk_model_directory: str = field(default_factory=default_vosk_model_directory)
+    vosk_english_model_directory: str = field(
+        default_factory=default_english_vosk_model_directory
+    )
+    stt_language: str = DEFAULT_LANGUAGE
+    default_language: str = DEFAULT_LANGUAGE
+    tts_language: str = DEFAULT_TTS_LANGUAGE
     tts_enabled: bool = DEFAULT_TTS_ENABLED
     tts_voice_id: str | None = None
     tts_rate: int = DEFAULT_TTS_RATE
@@ -86,6 +101,14 @@ class Settings:
             model_directory = data.get("vosk_model_directory")
             if not isinstance(model_directory, str) or not model_directory.strip():
                 model_directory = default_vosk_model_directory()
+            english_model_directory = data.get("vosk_english_model_directory")
+            if not isinstance(english_model_directory, str) or not english_model_directory.strip():
+                english_model_directory = default_english_vosk_model_directory()
+            stt_language = data.get("stt_language", DEFAULT_LANGUAGE)
+            if not isinstance(stt_language, str) or not stt_language.strip():
+                stt_language = DEFAULT_LANGUAGE
+            default_language = validate_locale(data.get("default_language", DEFAULT_LANGUAGE))
+            tts_language = validate_locale(data.get("tts_language", DEFAULT_TTS_LANGUAGE))
             tts_enabled = data.get("tts_enabled", DEFAULT_TTS_ENABLED)
             if not isinstance(tts_enabled, bool):
                 tts_enabled = DEFAULT_TTS_ENABLED
@@ -103,6 +126,10 @@ class Settings:
                 input_device=input_device,
                 dtype=dtype,
                 vosk_model_directory=model_directory,
+                vosk_english_model_directory=english_model_directory,
+                stt_language=stt_language,
+                default_language=default_language,
+                tts_language=tts_language,
                 tts_enabled=tts_enabled,
                 tts_voice_id=tts_voice_id,
                 tts_rate=tts_rate,
@@ -129,6 +156,14 @@ class Settings:
                 if self.vosk_model_directory.strip()
                 else default_vosk_model_directory()
             ),
+            "vosk_english_model_directory": (
+                self.vosk_english_model_directory.strip()
+                if self.vosk_english_model_directory.strip()
+                else default_english_vosk_model_directory()
+            ),
+            "stt_language": validate_locale(self.stt_language),
+            "default_language": validate_locale(self.default_language),
+            "tts_language": validate_locale(self.tts_language),
             "tts_enabled": self.tts_enabled,
             "tts_voice_id": self.tts_voice_id,
             "tts_rate": _bounded_int(self.tts_rate, DEFAULT_TTS_RATE, 80, 350),
@@ -140,6 +175,14 @@ class Settings:
             encoding="utf-8",
         )
         temporary.replace(target)
+
+    def vosk_model_directory_for_locale(self, locale: str | None = None) -> str | None:
+        selected_locale = validate_locale(self.stt_language if locale is None else locale)
+        if selected_locale == "tr-TR":
+            return self.vosk_model_directory
+        if selected_locale == "en-US":
+            return self.vosk_english_model_directory
+        return None
 
 
 def _positive_int(value: object, fallback: int) -> int:

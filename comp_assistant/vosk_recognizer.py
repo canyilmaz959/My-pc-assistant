@@ -1,6 +1,7 @@
 """Offline Vosk speech recognition consuming the shared microphone queue."""
 from __future__ import annotations
 
+from enum import Enum, auto
 import json
 import logging
 from pathlib import Path
@@ -9,12 +10,19 @@ from threading import Event, Lock
 from typing import Any, Callable
 
 from .config import DEFAULT_DTYPE, DEFAULT_SAMPLE_RATE
+from .languages import validate_locale
 
 logger = logging.getLogger(__name__)
 
 
 class VoskModelError(RuntimeError):
     """The configured local Vosk model is missing or cannot be loaded."""
+
+
+class VoskReadiness(Enum):
+    UNAVAILABLE = auto()
+    NOT_INITIALIZED = auto()
+    READY = auto()
 
 
 class VoskSpeechRecognizer:
@@ -30,13 +38,19 @@ class VoskSpeechRecognizer:
         channels: int = 1,
         vosk_module: Any | None = None,
         on_partial_result: Callable[[str], None] | None = None,
+        locale: str = "tr-TR",
     ) -> None:
         if sample_rate <= 0 or channels <= 0:
             raise ValueError("sample_rate and channels must be positive")
         if sample_rate != microphone_manager.sample_rate:
             raise ValueError("Vosk and microphone sample rates must match")
         self.microphone_manager = microphone_manager
+        self.locale = validate_locale(locale)
         self.model_directory = Path(model_directory).expanduser()
+        self._model_setting = {
+            "tr-TR": "vosk_model_directory",
+            "en-US": "vosk_english_model_directory",
+        }.get(self.locale, "Vosk model directory")
         self.sample_rate = sample_rate
         self.dtype = dtype
         self.channels = channels
@@ -46,6 +60,9 @@ class VoskSpeechRecognizer:
         self._model: Any | None = None
         self._recognizer: Any | None = None
         self._opened = False
+        self._readiness = VoskReadiness.NOT_INITIALIZED
+        self._initialization_error: str | None = None
+        self._unsupported_locale = self.locale not in {"en-US", "tr-TR"}
         self._dropped_frames = 0
 
     @property
@@ -53,9 +70,31 @@ class VoskSpeechRecognizer:
         with self._lock:
             return self._opened
 
+    @property
+    def is_available(self) -> bool:
+        return self.readiness is VoskReadiness.READY
+
+    @property
+    def readiness(self) -> VoskReadiness:
+        with self._lock:
+            if (
+                self._unsupported_locale
+                or self._initialization_error is not None
+                or not self.model_directory.is_dir()
+            ):
+                return VoskReadiness.UNAVAILABLE
+            return self._readiness
+
+    @property
+    def last_error(self) -> str | None:
+        with self._lock:
+            return self._initialization_error
+
     def open(self) -> None:
         with self._lock:
             self._recognizer = None
+            self._initialization_error = None
+            self._readiness = VoskReadiness.NOT_INITIALIZED
             self._opened = True
             self._dropped_frames = self.microphone_manager.dropped_frames
 
@@ -64,39 +103,63 @@ class VoskSpeechRecognizer:
             return self._model
         if not self.model_directory.is_dir():
             raise VoskModelError(
-                "Türkçe Vosk modeli bulunamadı. Modeli indirin ve "
-                f"'vosk_model_directory' ayarına çıkarılmış klasörün yolunu yazın: {self.model_directory}"
+                f"Vosk modeli ({self.locale}) bulunamadı. "
+                f"'{self._model_setting}' ayarını kontrol edin: {self.model_directory}"
             )
         try:
-            module = self._vosk_module
-            if module is None:
-                import vosk as module
+            module = self._get_vosk_module()
+            logger.info("Loading Vosk model locale=%s path=%s", self.locale, self.model_directory)
             self._model = module.Model(str(self.model_directory))
         except VoskModelError:
             raise
         except Exception as error:
             raise VoskModelError(
-                f"Vosk modeli yüklenemedi: {self.model_directory}. "
-                "Klasörün doğru çıkarıldığını ve Vosk model dosyalarını içerdiğini kontrol edin."
+                f"Vosk modeli ({self.locale}) yüklenemedi: {self.model_directory}. "
+                "Klasörün doğru çıkarıldığını ve Vosk model dosyalarını içerdiğini kontrol edin. "
+                f"Vosk error: {error}"
             ) from error
-        logger.info("Loaded local Vosk model from %s", self.model_directory)
+        logger.info("Loaded Vosk model locale=%s path=%s", self.locale, self.model_directory)
         return self._model
 
+    def _get_vosk_module(self) -> Any:
+        if self._vosk_module is None:
+            import vosk
+
+            self._vosk_module = vosk
+        return self._vosk_module
+
     def _new_recognizer(self) -> Any:
-        model = self._load_model()
-        module = self._vosk_module
-        if module is None:
-            import vosk as module
-        return module.KaldiRecognizer(model, self.sample_rate)
+        self._readiness = VoskReadiness.NOT_INITIALIZED
+        try:
+            if self._unsupported_locale:
+                raise VoskModelError(f"Vosk STT is not configured for locale {self.locale}")
+            model = self._load_model()
+            logger.info(
+                "Initializing Vosk recognizer locale=%s path=%s",
+                self.locale,
+                self.model_directory,
+            )
+            recognizer = self._get_vosk_module().KaldiRecognizer(model, self.sample_rate)
+        except VoskModelError:
+            raise
+        except Exception as error:
+            raise VoskModelError(
+                f"Vosk recognizer ({self.locale}) could not initialize for model: "
+                f"{self.model_directory}. Vosk error: {error}"
+            ) from error
+        self._readiness = VoskReadiness.READY
+        return recognizer
 
     def recognize(self, stop_event: Event) -> str | None:
         with self._lock:
             if not self._opened:
                 raise RuntimeError("Vosk recognizer is not open")
-            self._recognizer = self._new_recognizer()
-            recognizer = self._recognizer
             self._dropped_frames = self.microphone_manager.dropped_frames
+        recognizer: Any = None
         try:
+            with self._lock:
+                recognizer = self._new_recognizer()
+                self._recognizer = recognizer
             while not stop_event.is_set():
                 try:
                     chunk = self.microphone_manager.read_frame(timeout=0.2)
@@ -135,8 +198,16 @@ class VoskSpeechRecognizer:
             if recognizer is not None:
                 recognizer.FinalResult()
             return None
-        except VoskModelError:
-            logger.error("Offline speech recognition is unavailable: configured model problem")
+        except VoskModelError as error:
+            with self._lock:
+                self._initialization_error = str(error)
+                self._readiness = VoskReadiness.UNAVAILABLE
+            logger.error(
+                "Offline speech recognition unavailable locale=%s path=%s: %s",
+                self.locale,
+                self.model_directory,
+                error,
+            )
             raise
         except Exception:
             logger.exception("Offline speech recognition failed")
@@ -150,6 +221,8 @@ class VoskSpeechRecognizer:
         with self._lock:
             self._recognizer = None
             self._model = None
+            if self._initialization_error is None and not self._unsupported_locale:
+                self._readiness = VoskReadiness.NOT_INITIALIZED
             self._opened = False
 
 

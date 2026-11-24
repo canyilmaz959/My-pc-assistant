@@ -167,6 +167,8 @@ class MicrophoneManagerTests(unittest.TestCase):
             self.assertEqual(old.command_wait_seconds, 12)
             self.assertEqual(old.websites, ["https://example.com"])
             self.assertEqual(old.input_device, None)
+            self.assertEqual(old.stt_language, "tr-TR")
+            self.assertEqual(old.vosk_model_directory_for_locale(), old.vosk_model_directory)
 
             configured = Settings(
                 command_wait_seconds=12,
@@ -177,6 +179,10 @@ class MicrophoneManagerTests(unittest.TestCase):
                 input_device="USB Mic",
                 dtype="float32",
                 vosk_model_directory="D:/speech/vosk-model-small-tr-0.3",
+                vosk_english_model_directory="D:/speech/vosk-model-small-en-us-0.15",
+                stt_language="en-US",
+                default_language="tr-TR",
+                tts_language="de-DE",
                 tts_enabled=False,
                 tts_voice_id="sapi://turkish",
                 tts_rate=205,
@@ -191,6 +197,22 @@ class MicrophoneManagerTests(unittest.TestCase):
         self.assertEqual(reloaded.input_device, "USB Mic")
         self.assertEqual(reloaded.dtype, "float32")
         self.assertEqual(reloaded.vosk_model_directory, "D:/speech/vosk-model-small-tr-0.3")
+        self.assertEqual(
+            reloaded.vosk_english_model_directory,
+            "D:/speech/vosk-model-small-en-us-0.15",
+        )
+        self.assertEqual(reloaded.stt_language, "en-US")
+        self.assertEqual(
+            reloaded.vosk_model_directory_for_locale(),
+            "D:/speech/vosk-model-small-en-us-0.15",
+        )
+        self.assertEqual(
+            reloaded.vosk_model_directory_for_locale("tr-TR"),
+            "D:/speech/vosk-model-small-tr-0.3",
+        )
+        self.assertIsNone(reloaded.vosk_model_directory_for_locale("de-DE"))
+        self.assertEqual(reloaded.default_language, "tr-TR")
+        self.assertEqual(reloaded.tts_language, "de-DE")
         self.assertFalse(reloaded.tts_enabled)
         self.assertEqual(reloaded.tts_voice_id, "sapi://turkish")
         self.assertEqual(reloaded.tts_rate, 205)

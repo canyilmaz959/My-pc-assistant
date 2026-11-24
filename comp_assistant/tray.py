@@ -6,7 +6,7 @@ import threading
 from .config import Settings
 from .microphone import MicrophoneManager
 from .runtime import AssistantRuntime
-from .onecore_synthesizer import OneCoreSpeechSynthesizer
+from .sapi_synthesizer import SapiSpeechSynthesizer
 from .voice import AudioService, MockWakeWordDetector
 from .vosk_recognizer import VoskSpeechRecognizer
 
@@ -21,17 +21,25 @@ class CompAssistantApp:
             input_device=self.settings.input_device,
             dtype=self.settings.dtype,
         )
+        model_directory = self.settings.vosk_model_directory_for_locale()
+        if model_directory is None:
+            raise RuntimeError(
+                f"No Vosk speech-recognition provider is configured for "
+                f"{self.settings.stt_language}"
+            )
         self.audio_service = AudioService(
             MockWakeWordDetector(),
             VoskSpeechRecognizer(
                 self.microphone_manager,
-                self.settings.vosk_model_directory,
+                model_directory,
                 sample_rate=self.settings.sample_rate,
                 dtype=self.settings.dtype,
                 channels=self.settings.channels,
+                locale=self.settings.stt_language,
             ),
-            OneCoreSpeechSynthesizer(
+            SapiSpeechSynthesizer(
                 enabled=self.settings.tts_enabled,
+                language=self.settings.tts_language,
                 voice_id=self.settings.tts_voice_id,
                 rate=self.settings.tts_rate,
                 volume=self.settings.tts_volume,

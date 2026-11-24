@@ -111,11 +111,13 @@ class VoskRecognizerTests(unittest.TestCase):
 
     def test_loads_configured_model_and_processes_partial_then_final_audio(self):
         self.recognizer.open()
+        self.assertFalse(self.recognizer.is_available)
         self.mic.submit()
         self.mic.submit((200, -200))
         result = self.recognizer.recognize(Event())
 
         self.assertEqual(self.vosk.paths, [str(self.model_dir)])
+        self.assertTrue(self.recognizer.is_available)
         self.assertEqual(self.vosk.instances[0].sample_rate, 16_000)
         self.assertEqual(self.vosk.instances[0].audio, [struct.pack("<hh", 100, -100), struct.pack("<hh", 200, -200)])
         self.assertEqual(self.partials, ["hei"])
@@ -125,9 +127,87 @@ class VoskRecognizerTests(unittest.TestCase):
         missing = VoskSpeechRecognizer(self.mic, self.model_dir / "missing", vosk_module=self.vosk)
         missing.open()
         self.mic.submit()
-        with self.assertRaisesRegex(VoskModelError, "Türkçe Vosk modeli bulunamadı"):
+        with self.assertRaisesRegex(VoskModelError, "tr-TR.*missing"):
             missing.recognize(Event())
         self.assertEqual(self.vosk.paths, [])
+        self.assertFalse(missing.is_available)
+
+    def test_english_model_initializes_for_explicit_locale(self):
+        english_model_dir = Path(self.temp.name) / "en-model"
+        english_model_dir.mkdir()
+        recognizer = VoskSpeechRecognizer(
+            self.mic,
+            english_model_dir,
+            vosk_module=self.vosk,
+            locale="en-US",
+        )
+        recognizer.open()
+        self.assertEqual(self.vosk.paths, [])
+        self.assertFalse(recognizer.is_available)
+        self.mic.submit()
+        self.mic.submit()
+
+        self.assertEqual(recognizer.recognize(Event()), "hei comp")
+        self.assertEqual(self.vosk.paths, [str(english_model_dir)])
+        self.assertEqual(recognizer.locale, "en-US")
+        self.assertTrue(recognizer.is_available)
+
+    def test_missing_english_model_does_not_fall_back_to_turkish(self):
+        english_model_dir = Path(self.temp.name) / "missing-en-model"
+        recognizer = VoskSpeechRecognizer(
+            self.mic,
+            english_model_dir,
+            vosk_module=self.vosk,
+            locale="en-US",
+        )
+        recognizer.open()
+        self.mic.submit()
+
+        with self.assertRaisesRegex(VoskModelError, "en-US.*missing-en-model"):
+            recognizer.recognize(Event())
+
+        self.assertEqual(self.vosk.paths, [])
+        self.assertFalse(recognizer.is_available)
+
+    def test_failed_kaldi_initialization_does_not_report_available(self):
+        class InvalidRecognizerVosk(FakeVosk):
+            def KaldiRecognizer(self, model, sample_rate):
+                raise RuntimeError("bad model")
+
+        model_dir = Path(self.temp.name) / "invalid-model"
+        model_dir.mkdir()
+        recognizer = VoskSpeechRecognizer(
+            self.mic,
+            model_dir,
+            vosk_module=InvalidRecognizerVosk(),
+            locale="en-US",
+        )
+        recognizer.open()
+        self.mic.submit()
+
+        with self.assertRaisesRegex(VoskModelError, "en-US.*invalid-model"):
+            recognizer.recognize(Event())
+        self.assertFalse(recognizer.is_available)
+
+    def test_failed_model_load_does_not_report_available(self):
+        class InvalidModelVosk(FakeVosk):
+            def Model(self, path):
+                raise RuntimeError("invalid model")
+
+        model_dir = Path(self.temp.name) / "invalid-model"
+        model_dir.mkdir()
+        recognizer = VoskSpeechRecognizer(
+            self.mic,
+            model_dir,
+            vosk_module=InvalidModelVosk(),
+            locale="en-US",
+        )
+        recognizer.open()
+        self.mic.submit()
+
+        with self.assertRaisesRegex(VoskModelError, "en-US.*invalid-model"):
+            recognizer.recognize(Event())
+        self.assertFalse(recognizer.is_available)
 
     def test_audio_service_delivers_completed_text_only(self):
         self.recognizer.open()
