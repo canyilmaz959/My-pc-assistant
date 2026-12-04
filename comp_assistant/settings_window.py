@@ -46,7 +46,24 @@ def show_settings(settings: Settings, on_save: Callable[[Settings], None]) -> No
                     site = validate_site(raw_site)
                     if site not in sites:
                         sites.append(site)
-            updated = Settings(command_wait_seconds=seconds, websites=sites)
+            updated = Settings(
+                command_wait_seconds=seconds,
+                websites=sites,
+                sample_rate=settings.sample_rate,
+                channels=settings.channels,
+                block_size=settings.block_size,
+                input_device=settings.input_device,
+                dtype=settings.dtype,
+                vosk_model_directory=settings.vosk_model_directory,
+                vosk_english_model_directory=settings.vosk_english_model_directory,
+                stt_language=settings.stt_language,
+                default_language=settings.default_language,
+                tts_language=settings.tts_language,
+                tts_enabled=settings.tts_enabled,
+                tts_voice_id=settings.tts_voice_id,
+                tts_rate=settings.tts_rate,
+                tts_volume=settings.tts_volume,
+            )
             updated.save()
             on_save(updated)
         except ValueError as error:
